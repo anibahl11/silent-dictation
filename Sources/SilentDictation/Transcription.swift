@@ -5,12 +5,15 @@ import Speech
 /// recording and training work without it.
 protocol Transcriber: Sendable {
     var name: String { get }
+    /// True when `prepare()` would show a system permission prompt.
+    var needsPermissionPrompt: Bool { get }
     func prepare() async throws
     func transcribe(_ audio: URL) async throws -> String
 }
 
 extension WhistleRuntime: Transcriber {
     var name: String { "Whistle · local" }
+    var needsPermissionPrompt: Bool { false }
 
     func prepare() async throws {
         try await Self.offMain { try check() }
@@ -33,6 +36,7 @@ extension WhistleRuntime: Transcriber {
 /// Apple's Speech framework, restricted to on-device recognition so audio never leaves the Mac.
 struct AppleSpeechTranscriber: Transcriber {
     let name = "Apple Speech · on-device"
+    var needsPermissionPrompt: Bool { SFSpeechRecognizer.authorizationStatus() == .notDetermined }
 
     func prepare() async throws {
         let status = await withCheckedContinuation { continuation in

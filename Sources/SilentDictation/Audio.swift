@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-struct WhistleRuntime {
+struct WhistleRuntime: Sendable {
     let python: URL
     let weights: URL
     let script: URL

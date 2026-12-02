@@ -103,6 +103,7 @@ final class Session: ObservableObject {
     private var capture: Capture?
     private var autoStop: Timer?
     private var transcriber: (any Transcriber)?
+    private var isCheckingTranscriber = false
     private var started = false
     private var hotKey: HotKey?
     private var permissionTimer: Timer?
@@ -161,14 +162,23 @@ final class Session: ObservableObject {
 
     func displayMotion() -> [MotionSample] { feed.displaySamples() }
 
-    func checkTranscriber() {
+    /// Finds a transcription engine. Without `allowPrompt` it skips engines that would show a
+    /// permission prompt, so launch stays quiet until the first spoken take needs one.
+    func checkTranscriber(allowPrompt: Bool = false) {
+        guard !isCheckingTranscriber else { return }
+        isCheckingTranscriber = true
         transcriberStatus = "Checking local transcription…"
         transcriberReady = false
         transcriber = nil
         let candidates = transcriberCandidates()
         Task {
+            defer { isCheckingTranscriber = false }
             var failures: [String] = []
             for candidate in candidates {
+                if candidate.needsPermissionPrompt && !allowPrompt {
+                    failures.append("\(candidate.name) asks for permission on your first spoken take.")
+                    continue
+                }
                 do {
                     try await candidate.prepare()
                     transcriber = candidate
@@ -434,7 +444,9 @@ final class Session: ObservableObject {
 
         switch prompt {
         case let .pair(_, slot, kind):
-            if kind == .spoken { transcribe(take.id) }
+            if kind == .spoken {
+                if transcriber == nil { checkTranscriber(allowPrompt: true) } else { transcribe(take.id) }
+            }
             if dataset.complete(slot) { moveToNextCollection() }
             else { pairKind = .silent }
         case .control:
@@ -539,8 +551,12 @@ final class Session: ObservableObject {
     private func applyDictationSetting() {
         if dictationEnabled {
             if hotKey == nil {
-                hotKey = HotKey(onPress: { [weak self] in MainActor.assumeIsolated { self?.beginDictation() } },
-                                onRelease: { [weak self] in MainActor.assumeIsolated { self?.endDictation() } })
+                // Carbon delivers hot key events on the main thread.
+                hotKey = HotKey(onPress: { [weak self] in
+                    MainActor.assumeIsolated { () -> Void in self?.beginDictation() }
+                }, onRelease: { [weak self] in
+                    MainActor.assumeIsolated { () -> Void in self?.endDictation() }
+                })
             }
             do {
                 try hotKey?.register()
