@@ -60,6 +60,12 @@ enum Prompt {
     }
 }
 
+struct LearnedEntry: Identifiable {
+    let take: Take
+    let phrase: String
+    var id: UUID { take.id }
+}
+
 private struct Capture {
     let id: UUID
     let prompt: Prompt
@@ -689,9 +695,9 @@ final class Session: ObservableObject {
     }
 
     /// Learned takes, newest first, with the phrase each one teaches.
-    var learnedTakes: [(take: Take, phrase: String)] {
+    var learnedTakes: [LearnedEntry] {
         dataset.learnedTakes.reversed().map { take in
-            (take, dataset.phrases.first { $0.id == take.phraseID }?.text ?? take.label ?? "")
+            LearnedEntry(take: take, phrase: dataset.phrases.first { $0.id == take.phraseID }?.text ?? take.label ?? "")
         }
     }
 

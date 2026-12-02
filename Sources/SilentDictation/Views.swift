@@ -367,7 +367,7 @@ struct WorkspaceView: View {
             if session.learnedCount > 0 {
                 DisclosureGroup("Learned takes (\(session.learnedCount))") {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(session.learnedTakes, id: \.take.id) { entry in
+                        ForEach(session.learnedTakes) { entry in
                             HStack(alignment: .firstTextBaseline, spacing: 9) {
                                 Text(entry.take.recordedAt, format: .dateTime.month().day().hour().minute())
                                     .monospacedDigit().foregroundStyle(.secondary)
