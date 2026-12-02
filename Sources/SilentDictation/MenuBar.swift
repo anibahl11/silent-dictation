@@ -11,6 +11,20 @@ struct DictationMenu: View {
         Text(session.dictationBlocker ?? "Hold \(HotKey.shortcutTitle) and mouth a phrase")
         if let last = session.dictationLog.first {
             Text("Last: \(last.summary)")
+            if last.canLearn {
+                if let phraseID = last.prediction.phraseID {
+                    Button("Correct · Learn “\(last.prediction.text)”") { session.learn(from: last.id, as: phraseID) }
+                        .disabled(session.isBusy)
+                }
+                Menu("It Was…") {
+                    ForEach(session.dataset.phrases) { phrase in
+                        Button(phrase.text) { session.learn(from: last.id, as: phrase.id) }
+                    }
+                }
+                .disabled(session.isBusy)
+            } else if let learned = last.learnedPhrase {
+                Text("Learned as “\(learned)”")
+            }
         }
         Divider()
         Toggle("Listen for \(HotKey.shortcutTitle)", isOn: Binding(get: { session.dictationEnabled },

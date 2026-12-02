@@ -3,10 +3,19 @@ import Foundation
 struct Phrase: Codable, Identifiable {
     var id = UUID()
     let text: String
+    /// What dictation types for this phrase. Nil types the phrase itself.
+    var output: String? = nil
+
+    var typedText: String {
+        guard let output, !output.isEmpty else { return text }
+        return output
+    }
 }
 
 enum TakeKind: String, Codable {
     case spoken, silent, trainingControl, evaluation, practice
+    /// A dictation take the user confirmed or corrected. Trains the combined model as a silent example.
+    case confirmed
 }
 
 enum Control: String, Codable {
@@ -122,8 +131,21 @@ struct Dataset: Codable {
                 }
             }
         }
+        examples.append(contentsOf: learnedTakes)
         examples.append(contentsOf: Self.trainingControls.indices.compactMap(trainingControl))
         return examples
+    }
+
+    /// Confirmed dictation takes for phrases that still exist.
+    var learnedTakes: [Take] {
+        takes.filter { take in
+            take.kind == .confirmed && take.supersededBy == nil &&
+                phrases.contains { $0.id == take.phraseID }
+        }
+    }
+
+    func learnedCount(for phraseID: UUID) -> Int {
+        learnedTakes.filter { $0.phraseID == phraseID }.count
     }
 }
 

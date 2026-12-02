@@ -83,6 +83,46 @@ final class PrototypeTests: XCTestCase {
         XCTAssertEqual(restored.predict(fresh, combined: true).phraseID, testPhrase.id)
     }
 
+    func testConfirmedDictationTakesTrainOnlyTheCombinedModel() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        var dataset = try store.load()
+        for (channel, phrase) in dataset.phrases.prefix(2).enumerated() {
+            for kind in [TakeKind.spoken, .silent] {
+                let example = take(kind: kind, phrase: phrase, pairIndex: 1)
+                try store.writeMotion(motion(channel, duration: 1.5), id: example.id)
+                dataset.takes.append(example)
+            }
+        }
+        let learned = take(kind: .confirmed, phrase: dataset.phrases[0])
+        try store.writeMotion(motion(0, duration: 1.6, warp: 1.2), id: learned.id)
+        dataset.takes.append(learned)
+        // A confirmed take for a phrase that was since renamed has no motion file and must be skipped.
+        let orphan = take(kind: .confirmed, phrase: Phrase(text: "Renamed away"))
+        dataset.takes.append(orphan)
+        try store.save(dataset)
+
+        let loaded = try store.load()
+        XCTAssertEqual(loaded.learnedCount(for: loaded.phrases[0].id), 1)
+        let fitted = try ModelBundle.train(dataset: loaded, store: store)
+        XCTAssertTrue(fitted.trainingIDs.contains(learned.id))
+        XCTAssertFalse(fitted.trainingIDs.contains(orphan.id))
+        XCTAssertEqual(fitted.spoken.examples.map(\.kind), [.spoken, .spoken])
+        XCTAssertEqual(fitted.combined.examples.filter { $0.pairIndex == nil }.map(\.kind), [.silent])
+        let fresh = Trace(motion(0, duration: 1.7, warp: 1.1))
+        XCTAssertEqual(fitted.predict(fresh, combined: true).phraseID, loaded.phrases[0].id)
+    }
+
+    func testPhraseOutputIsOptionalAndBackwardCompatible() throws {
+        let saved = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","text":"Go ahead"}"#
+        let phrase = try JSONDecoder().decode(Phrase.self, from: Data(saved.utf8))
+        XCTAssertNil(phrase.output)
+        XCTAssertEqual(phrase.typedText, "Go ahead")
+        XCTAssertEqual(Phrase(text: "All clear", output: "Thanks, all set!").typedText, "Thanks, all set!")
+        XCTAssertEqual(Phrase(text: "All clear", output: "").typedText, "All clear")
+    }
+
     private func motion(_ channel: Int?, duration: Double, warp: Double = 1, amplitude: Double = 0.07) -> [MotionSample] {
         let steps = Int(duration * 50)
         return (0...steps).map { index in

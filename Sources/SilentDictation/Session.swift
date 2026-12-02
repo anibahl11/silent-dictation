@@ -283,17 +283,24 @@ final class Session: ObservableObject {
         else { selectedPair = nil; selectedControl = nil }
     }
 
-    func savePhrases(_ inputs: [String]) throws {
+    func savePhrases(_ inputs: [String], outputs: [String]) throws {
         guard !isBusy else { return }
         let texts = inputs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let typed = outputs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard typed.count == texts.count, typed.allSatisfy({ $0.count <= 500 }) else {
+            throw PrototypeError.message("Typed text can be up to 500 characters.")
+        }
         let keys = texts.map { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) }
         guard texts.count == Dataset.defaultPhrases.count, texts.allSatisfy({ !$0.isEmpty && $0.count <= 80 }),
               Set(keys).count == texts.count else {
             throw PrototypeError.message("Enter six distinct phrases of 1–80 characters.")
         }
         var updated = dataset
-        updated.phrases = zip(dataset.phrases, texts).map { previous, text in
-            previous.text == text ? previous : Phrase(text: text)
+        updated.phrases = zip(dataset.phrases, zip(texts, typed)).map { previous, entry in
+            let output = entry.1.isEmpty ? nil : entry.1
+            // A new phrase text gets a new identity and fresh pair slots; only the typed text keeps it.
+            return previous.text == entry.0 ? Phrase(id: previous.id, text: entry.0, output: output)
+                : Phrase(text: entry.0, output: output)
         }
         try commit(updated)
         moveToNextCollection()
@@ -366,7 +373,7 @@ final class Session: ObservableObject {
         let stopUptime = ProcessInfo.processInfo.systemUptime
         guard let recording = endRecording() else { return }
         if recording.prompt.isDictation {
-            deliverDictation(Trace(recording.samples))
+            deliverDictation(recording, stopUptime: stopUptime)
             return
         }
         guard let hz = MotionSample.rate(recording.samples), let trace = Trace(recording.samples) else {
@@ -600,34 +607,65 @@ final class Session: ObservableObject {
         finishRecording()
     }
 
-    /// Dictation takes are classified and discarded; nothing is written to disk.
-    private func deliverDictation(_ trace: Trace?) {
+    /// Dictation takes stay in memory only, unless the user confirms one with `learn(from:as:)`.
+    private func deliverDictation(_ recording: Capture, stopUptime: Double) {
+        let trace = Trace(recording.samples)
         guard trace != nil else {
             log(DictationEvent(prediction: .unsure,
                                outcome: .rejected("Too short. Hold \(HotKey.shortcutTitle) for the whole phrase.")))
             Feedback.rejected()
             return
         }
+        let capture = DictationCapture(samples: recording.samples, startedAt: recording.startedAt,
+                                       startedAtUptime: recording.startedAtUptime, stoppedAtUptime: stopUptime)
         let prediction = currentModel?.predict(trace, combined: true) ?? .unsure
-        guard prediction.phraseID != nil else {
-            log(DictationEvent(prediction: prediction, outcome: .rejected("No phrase recognized.")))
+        guard let phraseID = prediction.phraseID else {
+            log(DictationEvent(prediction: prediction, outcome: .rejected("No phrase recognized."), capture: capture))
             Feedback.rejected()
             return
         }
         if prediction.tentative == true && !typeBestGuesses {
             log(DictationEvent(prediction: prediction,
-                               outcome: .rejected("Skipped best guess “\(prediction.text)”.")))
+                               outcome: .rejected("Skipped best guess “\(prediction.text)”."), capture: capture))
             Feedback.rejected()
             return
         }
+        let text = dataset.phrases.first { $0.id == phraseID }?.typedText ?? prediction.text
         Feedback.accepted()
         // Give the user a moment to let go of the modifier keys before typing.
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
-            let outcome = TextOutput.insert(prediction.text + " ")
-            self?.log(DictationEvent(prediction: prediction, outcome: outcome))
+            let outcome = TextOutput.insert(text + " ")
+            self?.log(DictationEvent(prediction: prediction, outcome: outcome, capture: capture))
         }
     }
+
+    /// Saves a dictation take as a training example for `phraseID` and retrains.
+    func learn(from eventID: UUID, as phraseID: UUID) {
+        guard !isBusy, let index = dictationLog.firstIndex(where: { $0.id == eventID }),
+              dictationLog[index].learnedPhrase == nil, let capture = dictationLog[index].capture,
+              let phrase = dataset.phrases.first(where: { $0.id == phraseID }),
+              let hz = MotionSample.rate(capture.samples) else { return }
+        let take = Take(id: UUID(), kind: .confirmed, phraseID: phrase.id, label: phrase.text, pairIndex: nil,
+                        control: nil, controlIndex: nil, evaluationID: nil, evaluationIndex: nil,
+                        recordedAt: capture.startedAt, startedAtUptime: capture.startedAtUptime,
+                        stoppedAtUptime: capture.stoppedAtUptime, audioStartedAtUptime: nil,
+                        sampleCount: capture.samples.count, observedHz: hz)
+        do {
+            try store.writeMotion(capture.samples, id: take.id)
+            var updated = dataset
+            updated.takes.append(take)
+            try commit(updated)
+            dictationLog[index].learnedPhrase = phrase.text
+            dictationLog[index].capture = nil
+            train()
+        } catch {
+            store.removeUncommittedFiles(take.id)
+            message = "Could not save that example. \(error.localizedDescription)"
+        }
+    }
+
+    var learnedCount: Int { dataset.learnedTakes.count }
 
     private func log(_ event: DictationEvent) {
         dictationLog.insert(event, at: 0)

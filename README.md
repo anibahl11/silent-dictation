@@ -29,7 +29,15 @@ export SILENT_DICTATION_SIGNING_IDENTITY="Silent Dictation Local"
 3. Open **Dictate**. Allow **Accessibility** when prompted (System Settings → Privacy & Security → Accessibility) so the app can type into other apps. Until then, results are copied to the clipboard.
 4. In any text field, **hold ⌃⌥D**, silently mouth one trained phrase, and **release**. You hear *Tink* on start, *Pop* when a phrase is typed, *Basso* when it's rejected.
 
-The menu bar icon keeps dictation running after the window is closed and has **Open at Login**. Dictation takes are classified in memory and never saved.
+The menu bar icon keeps dictation running after the window is closed and has **Open at Login**.
+
+### Learn from use
+
+Dictation takes stay in memory and are discarded unless you act on them. After a result, choose **Correct** (or **It was… → phrase** to fix a wrong or rejected one) in the menu bar or the **Dictate** tab. The take is saved as a training example for that phrase and the model retrains in the background. Confirmed takes join only the spoken + silent model, so **Evaluate** still compares the two models on equal footing for paired data.
+
+### Typed text per phrase
+
+In **Phrases → Edit**, the optional **Types** column sets what dictation inserts for each mouthed phrase. For example, mouthing "All clear" can type "Thanks, all set!". Changing only the typed text keeps the phrase's recordings and model; changing the phrase itself starts its collection over.
 
 ## Transcription (optional)
 

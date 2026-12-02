@@ -336,6 +336,10 @@ struct WorkspaceView: View {
                 checkRow("Trained model", ok: session.currentModel != nil,
                          detail: session.currentModel.map { "\($0.phrases.count) phrases · " + $0.phrases.map(\.text).joined(separator: " · ") }
                             ?? "Collect pairs for at least two phrases, then press Train.")
+                if session.learnedCount > 0 {
+                    checkRow("Learned from use", ok: true,
+                             detail: "\(session.learnedCount) confirmed dictation \(session.learnedCount == 1 ? "take" : "takes") in training")
+                }
                 checkRow("AirPods motion", ok: session.motion.rate != nil, detail: session.motion.title)
                 checkRow("Shortcut \(HotKey.shortcutTitle)", ok: session.dictationEnabled && session.hotKeyError == nil,
                          detail: session.hotKeyError ?? (session.dictationEnabled ? "Listening in every app" : "Turned off"))
@@ -367,6 +371,8 @@ struct WorkspaceView: View {
             if !session.dictationLog.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Recent").font(.subheadline.weight(.semibold))
+                    Text("Confirm or correct results to add them to training. Only confirmed takes are saved.")
+                        .font(.caption).foregroundStyle(.secondary)
                     ForEach(session.dictationLog) { event in
                         HStack(alignment: .firstTextBaseline, spacing: 9) {
                             Text(event.date, style: .time).monospacedDigit().foregroundStyle(.secondary)
@@ -375,12 +381,36 @@ struct WorkspaceView: View {
                             if let alternative = event.prediction.alternative {
                                 Text("· or “\(alternative)”").foregroundStyle(.secondary)
                             }
+                            Spacer(minLength: 8)
+                            learnControls(event)
                         }
                         .font(.caption)
                     }
                 }
                 .card()
             }
+        }
+    }
+
+    @ViewBuilder
+    private func learnControls(_ event: DictationEvent) -> some View {
+        if let learned = event.learnedPhrase {
+            Label("Learned as “\(learned)”", systemImage: "checkmark").foregroundStyle(mint)
+        } else if event.canLearn {
+            HStack(spacing: 6) {
+                if let phraseID = event.prediction.phraseID {
+                    Button("Correct") { session.learn(from: event.id, as: phraseID) }
+                        .help("Add this take to training as “\(event.prediction.text)”")
+                }
+                Menu("It was…") {
+                    ForEach(session.dataset.phrases) { phrase in
+                        Button(phrase.text) { session.learn(from: event.id, as: phrase.id) }
+                    }
+                }
+                .fixedSize()
+            }
+            .controlSize(.small)
+            .disabled(session.isBusy)
         }
     }
 
@@ -523,15 +553,26 @@ private struct PhraseEditor: View {
     let session: Session
     @Binding var isPresented: Bool
     @State private var phrases: [String] = []
+    @State private var outputs: [String] = []
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             Text("Edit phrases").font(.title2.weight(.semibold))
-            Text("Changing a phrase starts its collection from pair one. Earlier takes stay in the local archive.")
+            Text("Changing a phrase starts its collection from pair one. Earlier takes stay in the local archive. Typed text only changes what dictation types, so it keeps your recordings.")
                 .font(.callout).foregroundStyle(.secondary)
-            ForEach(phrases.indices, id: \.self) { index in
-                TextField("Phrase \(index + 1)", text: $phrases[index])
+                .fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("Mouthed phrase").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("Types (optional)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                ForEach(phrases.indices, id: \.self) { index in
+                    GridRow {
+                        TextField("Phrase \(index + 1)", text: $phrases[index])
+                        TextField(phrases[index].isEmpty ? "Same as phrase" : phrases[index], text: $outputs[index])
+                    }
+                }
             }
             if let error { Text(error).font(.callout).foregroundStyle(.orange) }
             HStack {
@@ -539,7 +580,7 @@ private struct PhraseEditor: View {
                 Button("Cancel") { isPresented = false }.keyboardShortcut(.cancelAction)
                 Button("Save phrases") {
                     do {
-                        try session.savePhrases(phrases)
+                        try session.savePhrases(phrases, outputs: outputs)
                         isPresented = false
                     } catch {
                         self.error = error.localizedDescription
@@ -549,8 +590,11 @@ private struct PhraseEditor: View {
             }
         }
         .padding(24)
-        .frame(width: 440)
-        .onAppear { phrases = session.dataset.phrases.map(\.text) }
+        .frame(width: 600)
+        .onAppear {
+            phrases = session.dataset.phrases.map(\.text)
+            outputs = session.dataset.phrases.map { $0.output ?? "" }
+        }
     }
 }
 

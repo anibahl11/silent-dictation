@@ -15,6 +15,10 @@ struct DictationEvent: Identifiable {
     let date = Date()
     let prediction: Prediction
     let outcome: Outcome
+    /// The motion, kept in memory so the user can confirm or correct this result.
+    var capture: DictationCapture? = nil
+    var learnedPhrase: String? = nil
+    var canLearn: Bool { capture != nil && learnedPhrase == nil }
 
     var summary: String {
         switch outcome {
@@ -23,6 +27,13 @@ struct DictationEvent: Identifiable {
         case let .rejected(reason): return reason
         }
     }
+}
+
+struct DictationCapture {
+    let samples: [MotionSample]
+    let startedAt: Date
+    let startedAtUptime: Double
+    let stoppedAtUptime: Double
 }
 
 /// A system-wide hold-to-talk shortcut. Carbon hot keys work while another app is frontmost and
