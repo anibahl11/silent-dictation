@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: macos-latest
+    runs-on: macos-15-intel  # arm64 macOS runners are often capacity-starved
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
