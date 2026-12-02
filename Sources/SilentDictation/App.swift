@@ -12,7 +12,7 @@ enum Entry {
                   arguments.indices.contains(index + 1) {
             do {
                 let runtime = try WhistleRuntime.installed()
-                print(try runtime.transcribe(URL(fileURLWithPath: arguments[index + 1])))
+                print(try runtime.transcribeNow(URL(fileURLWithPath: arguments[index + 1])))
             } catch {
                 fputs("\(error.localizedDescription)\n", stderr)
                 exit(1)
@@ -25,12 +25,26 @@ enum Entry {
 
 @MainActor
 private struct SilentDictationApp: App {
-    @StateObject private var session = Session()
+    @StateObject private var session: Session
+
+    init() {
+        // Start motion and the hotkey here so dictation works even when the workspace window is closed.
+        let session = Session()
+        session.start()
+        _session = StateObject(wrappedValue: session)
+    }
 
     var body: some Scene {
         Window("Silent Dictation", id: "workspace") {
             WorkspaceView(session: session)
         }
         .defaultSize(width: 1060, height: 620)
+
+        MenuBarExtra {
+            DictationMenu(session: session)
+        } label: {
+            Image(systemName: session.isDictating ? "waveform.circle.fill" : "waveform")
+                .accessibilityLabel("Silent Dictation")
+        }
     }
 }

@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 
 enum Section: String, CaseIterable, Identifiable {
+    case dictate = "Dictate"
     case collect = "Collect"
     case practice = "Try it"
     case evaluate = "Evaluate"
@@ -14,6 +15,12 @@ enum Prompt {
     case control(Int)
     case practice
     case evaluation(UUID, Int, Trial)
+    case dictation
+
+    var isDictation: Bool {
+        if case .dictation = self { return true }
+        return false
+    }
 
     var usesMicrophone: Bool {
         if case .pair(_, _, .spoken) = self { return true }
@@ -26,6 +33,7 @@ enum Prompt {
         case let .control(index): return Dataset.trainingControls[index].title
         case .practice: return "Choose a phrase"
         case let .evaluation(_, _, trial): return trial.title
+        case .dictation: return "Dictating"
         }
     }
 
@@ -47,6 +55,7 @@ enum Prompt {
         case .practice: return "Silently mouth one of your trained phrases once."
         case let .evaluation(_, _, trial):
             return trial.control?.instruction ?? "Silently mouth the displayed phrase once."
+        case .dictation: return "Mouth one trained phrase, then release \(HotKey.shortcutTitle)."
         }
     }
 }
@@ -65,8 +74,8 @@ private struct Capture {
 final class Session: ObservableObject {
     @Published private(set) var dataset = Dataset()
     @Published private(set) var motion: MotionState = .checking
-    @Published private(set) var whistleStatus = "Checking local Whistle…"
-    @Published private(set) var whistleReady = false
+    @Published private(set) var transcriberStatus = "Checking local transcription…"
+    @Published private(set) var transcriberReady = false
     @Published private(set) var model: ModelBundle?
     @Published private(set) var evaluationModel: ModelBundle?
     @Published private(set) var loadingError: String?
@@ -80,15 +89,33 @@ final class Session: ObservableObject {
     @Published private(set) var pairKind: TakeKind = .spoken
     @Published private(set) var selectedControl: Int?
     @Published var section: Section = .collect
+    @Published private(set) var dictationEnabled: Bool
+    @Published private(set) var hotKeyError: String?
+    @Published private(set) var dictationLog: [DictationEvent] = []
+    @Published private(set) var canTypeIntoApps = TextOutput.canType
+    @Published private(set) var launchAtLogin = LoginItem.isEnabled
+    @Published var typeBestGuesses: Bool {
+        didSet { UserDefaults.standard.set(typeBestGuesses, forKey: Self.bestGuessKey) }
+    }
 
     let store: DatasetStore
     private let feed = MotionFeed()
     private var capture: Capture?
     private var autoStop: Timer?
-    private var runtime: WhistleRuntime?
+    private var transcriber: (any Transcriber)?
+    private var started = false
+    private var hotKey: HotKey?
+    private var permissionTimer: Timer?
+    private var backgroundActivity: NSObjectProtocol?
+    private static let dictationKey = "dictationEnabled"
+    private static let bestGuessKey = "typeBestGuesses"
 
     init(store: DatasetStore = DatasetStore()) {
         self.store = store
+        let defaults = UserDefaults.standard
+        defaults.register(defaults: [Self.dictationKey: true, Self.bestGuessKey: true])
+        dictationEnabled = defaults.bool(forKey: Self.dictationKey)
+        typeBestGuesses = defaults.bool(forKey: Self.bestGuessKey)
         do {
             dataset = try store.load()
             if let id = dataset.modelID { model = try? store.readModel(id) }
@@ -96,12 +123,16 @@ final class Session: ObservableObject {
                 evaluationModel = try? store.readModel(evaluation.modelID)
             }
             moveToNextCollection()
+            if currentModel == nil { section = .collect } else { section = .dictate }
         } catch {
             loadingError = "Could not open the local dataset. \(error.localizedDescription)"
         }
     }
 
+    /// Starts motion, transcription, and the dictation hotkey. Safe to call more than once.
     func start() {
+        guard !started else { return }
+        started = true
         feed.onState = { [weak self] state in
             guard let self else { return }
             self.motion = state
@@ -111,36 +142,48 @@ final class Session: ObservableObject {
         }
         feed.onSample = { [weak self] sample in self?.capture?.samples.append(sample) }
         feed.start()
-        if runtime == nil { checkWhistle() }
+        checkTranscriber()
         if currentModel?.usesLegacyClassifier == true { train() }
+        applyDictationSetting()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshPermissions() }
+        }
+    }
+
+    func refreshPermissions() {
+        let trusted = TextOutput.canType
+        if trusted != canTypeIntoApps { canTypeIntoApps = trusted }
+        let login = LoginItem.isEnabled
+        if login != launchAtLogin { launchAtLogin = login }
     }
 
     func retryMotion() { feed.retry() }
 
     func displayMotion() -> [MotionSample] { feed.displaySamples() }
 
-    func checkWhistle() {
-        whistleStatus = "Checking local Whistle…"
-        do {
-            let local = try WhistleRuntime.installed()
-            Task {
+    func checkTranscriber() {
+        transcriberStatus = "Checking local transcription…"
+        transcriberReady = false
+        transcriber = nil
+        let candidates = transcriberCandidates()
+        Task {
+            var failures: [String] = []
+            for candidate in candidates {
                 do {
-                    try await Task.detached(priority: .userInitiated) { try local.check() }.value
-                    runtime = local
-                    whistleReady = true
-                    whistleStatus = "Whistle ready · local"
+                    try await candidate.prepare()
+                    transcriber = candidate
+                    transcriberReady = true
+                    transcriberStatus = "\(candidate.name) ready"
                     for take in dataset.takes where take.kind == .spoken && take.supersededBy == nil &&
                         take.transcript == nil && take.transcriptionError == nil {
                         transcribe(take.id)
                     }
+                    return
                 } catch {
-                    whistleReady = false
-                    whistleStatus = error.localizedDescription
+                    failures.append(error.localizedDescription)
                 }
             }
-        } catch {
-            whistleReady = false
-            whistleStatus = error.localizedDescription
+            transcriberStatus = "Transcripts off (optional) · " + (failures.last ?? "No local engine found.")
         }
     }
 
@@ -170,13 +213,15 @@ final class Session: ObservableObject {
             guard evaluationModel != nil, let evaluation = activeEvaluation else { return nil }
             let index = evaluation.results.count
             return .evaluation(evaluation.id, index, evaluation.trials[index])
+        case .dictate: return nil
         }
     }
 
+    // Transcription only checks spoken labels, so spoken takes don't wait for a transcriber.
     var canRecord: Bool {
         if recordingAt != nil { return true }
-        guard let prompt, !isBusy, loadingError == nil, motion.rate != nil else { return false }
-        return !prompt.usesMicrophone || whistleReady
+        guard prompt != nil, !isBusy, loadingError == nil, motion.rate != nil else { return false }
+        return true
     }
 
     var displayedSpoken: Take? {
@@ -310,6 +355,10 @@ final class Session: ObservableObject {
     private func finishRecording() {
         let stopUptime = ProcessInfo.processInfo.systemUptime
         guard let recording = endRecording() else { return }
+        if recording.prompt.isDictation {
+            deliverDictation(Trace(recording.samples))
+            return
+        }
         guard let hz = MotionSample.rate(recording.samples), let trace = Trace(recording.samples) else {
             store.removeUncommittedFiles(recording.id)
             message = "Too little continuous motion data. Keep recording for at least half a second and try again."
@@ -343,7 +392,7 @@ final class Session: ObservableObject {
             kind = .trainingControl
             control = Dataset.trainingControls[index]
             controlIndex = index
-        case .practice:
+        case .practice, .dictation:
             kind = .practice
         case let .evaluation(id, index, trial):
             kind = .evaluation
@@ -378,7 +427,7 @@ final class Session: ObservableObject {
             }
             updated.evaluations[position].results.append(TrialResult(takeID: take.id,
                 spoken: model.predict(trace, combined: false), combined: model.predict(trace, combined: true)))
-        case .practice: break
+        case .practice, .dictation: break
         }
         updated.takes.append(take)
         try commit(updated)
@@ -392,20 +441,20 @@ final class Session: ObservableObject {
             moveToNextCollection()
         case .practice:
             practiceResult = currentModel?.predict(trace, combined: true) ?? .unsure
-        case .evaluation:
+        case .evaluation, .dictation:
             break
         }
     }
 
     private func transcribe(_ id: UUID) {
-        guard let runtime, !transcribing.contains(id) else { return }
+        guard let transcriber, !transcribing.contains(id) else { return }
         transcribing.insert(id)
         let audio = store.audioURL(id)
         Task {
             defer { transcribing.remove(id) }
-            let result = await Task.detached(priority: .userInitiated) {
-                Result { try runtime.transcribe(audio) }
-            }.value
+            let result: Result<String, Error>
+            do { result = .success(try await transcriber.transcribe(audio)) }
+            catch { result = .failure(error) }
             guard let index = dataset.takes.firstIndex(where: { $0.id == id }) else { return }
             var updated = dataset
             switch result {
@@ -461,6 +510,112 @@ final class Session: ObservableObject {
         } catch {
             message = "Could not start evaluation. \(error.localizedDescription)"
         }
+    }
+
+    // MARK: Dictation
+
+    var isDictating: Bool { capture?.prompt.isDictation == true }
+
+    /// Why the hotkey can't dictate right now, or nil when it can.
+    var dictationBlocker: String? {
+        if loadingError != nil { return "The local dataset could not be opened." }
+        if currentModel == nil { return "Train a model first: collect pairs, then press Train." }
+        if motion.rate == nil { return "Waiting for AirPods motion. \(motion.detail)" }
+        return nil
+    }
+
+    func setDictationEnabled(_ enabled: Bool) {
+        dictationEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.dictationKey)
+        applyDictationSetting()
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do { try LoginItem.set(enabled) }
+        catch { message = "Could not change Open at Login. \(error.localizedDescription)" }
+        launchAtLogin = LoginItem.isEnabled
+    }
+
+    private func applyDictationSetting() {
+        if dictationEnabled {
+            if hotKey == nil {
+                hotKey = HotKey(onPress: { [weak self] in MainActor.assumeIsolated { self?.beginDictation() } },
+                                onRelease: { [weak self] in MainActor.assumeIsolated { self?.endDictation() } })
+            }
+            do {
+                try hotKey?.register()
+                hotKeyError = nil
+            } catch {
+                hotKeyError = error.localizedDescription
+            }
+            // Keep motion callbacks and timers running at full rate while the app is in the background.
+            if backgroundActivity == nil {
+                backgroundActivity = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep, reason: "Silent dictation hotkey")
+            }
+        } else {
+            hotKey?.unregister()
+            hotKeyError = nil
+            if let backgroundActivity { ProcessInfo.processInfo.endActivity(backgroundActivity) }
+            backgroundActivity = nil
+        }
+    }
+
+    private func beginDictation() {
+        guard capture == nil, !isTraining, !isRequestingMic else { return }
+        if let blocker = dictationBlocker {
+            log(DictationEvent(prediction: .unsure, outcome: .rejected(blocker)))
+            Feedback.rejected()
+            return
+        }
+        Feedback.started()
+        let startedAt = Date()
+        capture = Capture(id: UUID(), prompt: .dictation, startedAt: startedAt,
+                          startedAtUptime: ProcessInfo.processInfo.systemUptime,
+                          audioStartedAtUptime: nil, recorder: nil)
+        recordingAt = startedAt
+        autoStop = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.finishRecording() }
+        }
+    }
+
+    private func endDictation() {
+        guard isDictating else { return }
+        finishRecording()
+    }
+
+    /// Dictation takes are classified and discarded; nothing is written to disk.
+    private func deliverDictation(_ trace: Trace?) {
+        guard trace != nil else {
+            log(DictationEvent(prediction: .unsure,
+                               outcome: .rejected("Too short. Hold \(HotKey.shortcutTitle) for the whole phrase.")))
+            Feedback.rejected()
+            return
+        }
+        let prediction = currentModel?.predict(trace, combined: true) ?? .unsure
+        guard prediction.phraseID != nil else {
+            log(DictationEvent(prediction: prediction, outcome: .rejected("No phrase recognized.")))
+            Feedback.rejected()
+            return
+        }
+        if prediction.tentative == true && !typeBestGuesses {
+            log(DictationEvent(prediction: prediction,
+                               outcome: .rejected("Skipped best guess “\(prediction.text)”.")))
+            Feedback.rejected()
+            return
+        }
+        Feedback.accepted()
+        // Give the user a moment to let go of the modifier keys before typing.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            let outcome = TextOutput.insert(prediction.text + " ")
+            self?.log(DictationEvent(prediction: prediction, outcome: outcome))
+        }
+    }
+
+    private func log(_ event: DictationEvent) {
+        dictationLog.insert(event, at: 0)
+        if dictationLog.count > 20 { dictationLog.removeLast(dictationLog.count - 20) }
     }
 
     private func commit(_ updated: Dataset) throws {

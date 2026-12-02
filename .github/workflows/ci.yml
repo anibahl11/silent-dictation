@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Test
+        run: swift test -c release
+      - name: Build app bundle
+        run: ./scripts/build.sh
+      - name: Check bundle
+        run: plutil -lint "dist/Silent Dictation.app/Contents/Info.plist" && codesign --verify --verbose "dist/Silent Dictation.app"

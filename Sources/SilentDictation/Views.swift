@@ -25,6 +25,7 @@ struct WorkspaceView: View {
                             Label(error, systemImage: "exclamationmark.triangle")
                         } else {
                             switch session.section {
+                            case .dictate: dictate
                             case .collect: collection
                             case .practice: practice
                             case .evaluate: evaluation
@@ -206,6 +207,7 @@ struct WorkspaceView: View {
 
     private func icon(_ section: Section) -> String {
         switch section {
+        case .dictate: return "keyboard"
         case .collect: return "square.stack"
         case .practice: return "waveform"
         case .evaluate: return "chart.bar.xaxis"
@@ -281,9 +283,10 @@ struct WorkspaceView: View {
         }
         let mismatch = transcript.map { normalized($0) != normalized(take.label ?? "") } ?? false
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Whistle transcript").font(.subheadline.weight(.semibold))
+            Text("Transcript").font(.subheadline.weight(.semibold))
             Text(take.transcriptionError ?? transcript.flatMap { $0.isEmpty ? nil : $0 }
-                 ?? (transcript == "" ? "No speech recognized" : "Transcribing locally…"))
+                 ?? (transcript == "" ? "No speech recognized"
+                     : session.transcriberReady ? "Transcribing locally…" : "No local transcriber · label kept as shown"))
                 .font(.callout)
                 .foregroundStyle(mismatch || take.transcriptionError != nil ? Color.orange : Color.primary)
                 .textSelection(.enabled)
@@ -320,6 +323,78 @@ struct WorkspaceView: View {
             }
         }
         .card(padding: 20)
+    }
+
+    private var dictate: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Silent dictation").font(.title2.weight(.semibold))
+                Text("Hold \(HotKey.shortcutTitle) in any app, silently mouth one trained phrase, then release. The phrase is typed at your cursor.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                checkRow("Trained model", ok: session.currentModel != nil,
+                         detail: session.currentModel.map { "\($0.phrases.count) phrases · " + $0.phrases.map(\.text).joined(separator: " · ") }
+                            ?? "Collect pairs for at least two phrases, then press Train.")
+                checkRow("AirPods motion", ok: session.motion.rate != nil, detail: session.motion.title)
+                checkRow("Shortcut \(HotKey.shortcutTitle)", ok: session.dictationEnabled && session.hotKeyError == nil,
+                         detail: session.hotKeyError ?? (session.dictationEnabled ? "Listening in every app" : "Turned off"))
+                HStack {
+                    checkRow("Type into other apps", ok: session.canTypeIntoApps,
+                             detail: session.canTypeIntoApps ? "Accessibility allowed"
+                                : "Results go to the clipboard until you allow Accessibility.")
+                    if !session.canTypeIntoApps {
+                        Button("Allow…") {
+                            TextOutput.requestAccess()
+                            TextOutput.openAccessibilitySettings()
+                        }
+                    }
+                }
+            }
+            .card()
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Listen for \(HotKey.shortcutTitle)", isOn: Binding(get: { session.dictationEnabled },
+                                                                          set: { session.setDictationEnabled($0) }))
+                Toggle("Type best guesses (weaker matches)", isOn: $session.typeBestGuesses)
+                Toggle("Open at login", isOn: Binding(get: { session.launchAtLogin },
+                                                     set: { session.setLaunchAtLogin($0) }))
+            }
+            .disabled(session.loadingError != nil)
+            if session.isDictating {
+                Label("Listening · release \(HotKey.shortcutTitle) when done", systemImage: "waveform")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.red)
+            }
+            if !session.dictationLog.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Recent").font(.subheadline.weight(.semibold))
+                    ForEach(session.dictationLog) { event in
+                        HStack(alignment: .firstTextBaseline, spacing: 9) {
+                            Text(event.date, style: .time).monospacedDigit().foregroundStyle(.secondary)
+                            Text(event.summary)
+                                .foregroundStyle(event.outcome == .typed ? Color.primary : Color.orange)
+                            if let alternative = event.prediction.alternative {
+                                Text("· or “\(alternative)”").foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.caption)
+                    }
+                }
+                .card()
+            }
+        }
+    }
+
+    private func checkRow(_ title: String, ok: Bool, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle")
+                .foregroundStyle(ok ? mint : Color.orange)
+                .accessibilityLabel(ok ? "Ready" : "Needs attention")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     private var practice: some View {
@@ -423,10 +498,10 @@ struct WorkspaceView: View {
             } else if session.isRequestingMic {
                 Text("Waiting for microphone access…").font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(session.whistleStatus)
-                    .font(.caption).foregroundStyle(session.whistleReady ? Color.secondary : .orange)
+                Text(session.transcriberStatus)
+                    .font(.caption).foregroundStyle(session.transcriberReady ? Color.secondary : .orange)
                     .lineLimit(2)
-                    .help(session.whistleStatus)
+                    .help(session.transcriberStatus)
             }
             Spacer(minLength: 8)
             Button {

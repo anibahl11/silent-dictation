@@ -27,7 +27,7 @@ struct WhistleRuntime {
         guard reply.ready == true else { throw PrototypeError.message("Whistle did not report ready.") }
     }
 
-    func transcribe(_ audio: URL) throws -> String {
+    func transcribeNow(_ audio: URL) throws -> String {
         let reply = try run(audio: audio)
         guard let text = reply.text else { throw PrototypeError.message("Whistle returned no transcript field.") }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

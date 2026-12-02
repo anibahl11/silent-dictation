@@ -5,15 +5,16 @@
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>Silent Dictation</string>
     <key>CFBundleExecutable</key><string>SilentDictation</string>
-    <key>CFBundleIdentifier</key><string>com.oliverhull.silent-dictation</string>
+    <key>CFBundleIdentifier</key><string>io.github.anibahl11.silent-dictation</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Silent Dictation</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMotionUsageDescription</key><string>Read your AirPods motion to record and recognize silently mouthed phrases.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe spoken reference takes on this Mac so you can check their labels.</string>
     <key>NSMicrophoneUsageDescription</key><string>Record audio for spoken reference takes and transcribe it locally.</string>
 </dict>
 </plist>
