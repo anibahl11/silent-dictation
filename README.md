@@ -1,32 +1,62 @@
 # Silent Dictation
 
-A standalone macOS 14+ prototype for recognizing a small vocabulary from AirPods motion. It keeps the dataset and models under `~/Library/Application Support/Silent Dictation/`.
+A macOS 14+ app that recognizes a small, personal vocabulary of **silently mouthed phrases** from AirPods head-motion sensors, and types the recognized phrase into whatever app you're using. Forked from [oliverbhull/silent-dictation](https://github.com/oliverbhull/silent-dictation)'s research prototype. Data and models stay in `~/Library/Application Support/Silent Dictation/`.
 
-## Run
+**What it is and isn't.** It's a template matcher over jaw/head micro-motion picked up by the AirPods IMU, not open-vocabulary speech recognition. It recognizes only the phrases you trained (six slots by default), and accuracy depends entirely on your own recordings. Use **Evaluate** to measure it before relying on it.
+
+## Install on your Mac
+
+Requires Xcode 15.4+ (or its Command Line Tools with Swift 5.10+) and AirPods with head tracking (AirPods Pro, AirPods 3rd gen or later, AirPods Max).
 
 ```sh
-./scripts/build.sh
-open "dist/Silent Dictation.app"
+git clone https://github.com/anibahl11/silent-dictation && cd silent-dictation
+./scripts/install.sh      # builds, copies to ~/Applications, launches
 ```
 
-Wear your AirPods, connect them to the Mac, and select them as sound output. The app enables recording after it receives a live motion stream and shows the observed sample rate. Allow Motion & Fitness access if macOS asks. The first spoken take also needs microphone access. After granting it, press Space again when you are ready. Spoken takes use the Mac’s default input from Sound settings.
+`./scripts/build.sh` alone produces `dist/Silent Dictation.app` without installing.
 
-The **Live motion** sidebar shows the last three seconds of rotation rate and user acceleration on the X, Y, and Z axes. The sidebar button in the header toggles it. The plots update whenever motion is streaming, including between takes.
+**Keep permissions across rebuilds (recommended).** The default ad-hoc signature changes every build, so macOS forgets Accessibility, Motion, and Microphone grants each time. Create a stable local identity once: Keychain Access → Certificate Assistant → Create a Certificate… → name `Silent Dictation Local`, type **Code Signing**. Then:
+
+```sh
+export SILENT_DICTATION_SIGNING_IDENTITY="Silent Dictation Local"
+./scripts/install.sh
+```
+
+## First run
+
+1. Put in your AirPods, connect them to the Mac, and select them as sound output. The header shows `AirPods streaming` with the observed rate once motion arrives. Allow **Motion & Fitness** if asked.
+2. **Collect** pairs (below), then press **Train** (⇧⌘T).
+3. Open **Dictate**. Allow **Accessibility** when prompted (System Settings → Privacy & Security → Accessibility) so the app can type into other apps. Until then, results are copied to the clipboard.
+4. In any text field, **hold ⌃⌥D**, silently mouth one trained phrase, and **release**. You hear *Tink* on start, *Pop* when a phrase is typed, *Basso* when it's rejected.
+
+The menu bar icon keeps dictation running after the window is closed and has **Open at Login**. Dictation takes are classified in memory and never saved.
+
+## Transcription (optional)
+
+Spoken reference takes are transcribed only so you can check that you said the label. Recording and training don't depend on it. The app uses the first engine that's available:
+
+1. **Whistle** via a local Memo Agent install (defaults under `~/dev/memo-agent/state/`; override with `SILENT_DICTATION_WHISTLE_PYTHON` and `SILENT_DICTATION_WHISTLE_WEIGHTS`).
+2. **Apple Speech, on-device only.** Needs Speech Recognition permission and Dictation's on-device model (System Settings → Keyboard → Dictation). Audio never leaves the Mac.
 
 ## Collect, train, and evaluate
 
 - Press **Space** to start and **Space** again to stop. **Esc** cancels the current take. Say the phrase once, then mouth the same phrase silently on the next take. The app advances after completing the pair.
 - The six phrases are editable. Each starts with five pair slots. Changing a phrase gives that phrase a fresh set of slots and retains the earlier recordings in the archive. Review a completed pair from the sidebar or **Review last pair** and choose **Redo spoken** or **Redo silent**.
-- Review the Whistle transcript after each spoken take. The displayed phrase is the label. Silent takes and controls never open the microphone. The four training controls include two idle and two ordinary head-movement takes.
+- Review the transcript after each spoken take when a transcriber is available. The displayed phrase is the label. Silent takes and controls never open the microphone. The four training controls include two idle and two ordinary head-movement takes.
 - **Train** fits two motion-only template classifiers. One uses the spoken examples and the other adds their paired silent examples, giving silent examples more weight. Both compare time-normalized motion shapes with banded dynamic time warping and use the recorded controls to filter idle and head motion. The app automatically retrains a current model from existing takes when upgrading from the original classifier.
 - **Try it** runs a fresh silent take through the combined model. Weak matches appear as **Best guess**, with a second phrase if it scored closely. **Evaluate** saves a shuffled round with two fresh silent takes per phrase and four controls. Both models score the same trials. Results include phrase accuracy, controls rejected, and confusions. Evaluation and practice recordings stay outside training.
 
 Recordings include the original Core Motion timestamps and rotation rate (rad/s) and user acceleration (g) on all three axes. Spoken captures also store mono 16-bit, 16 kHz WAV files and the host uptime when audio recording started. Phase labels, pair slots, superseded takes, transcripts, sample rates, and evaluation results are in `dataset.json`. Use **Local recordings** to find them. The app resumes incomplete pairs and evaluation rounds after relaunch.
 
-## Local Whistle
-
-The app uses the installed Memo Agent Python runtime and local `whistle.cact` weights through the Cactus Whistle file API. It does not launch Memo Agent or write to its files. The defaults look under `~/dev/memo-agent/state/`. For another local installation, set `SILENT_DICTATION_WHISTLE_PYTHON` and `SILENT_DICTATION_WHISTLE_WEIGHTS` when launching.
+## Develop
 
 ```sh
 swift test -c release
+"dist/Silent Dictation.app/Contents/MacOS/SilentDictation" --probe-motion   # 8 s check that headphone motion streams
 ```
+
+CI (`.github/workflows/ci.yml`) builds, tests, and bundles on a macOS runner on every push.
+
+## Roadmap: iPhone
+
+`CMHeadphoneMotionManager` exists on iOS 14+, and `Dataset`, `Classifier`, and `MotionSample` are Foundation-only, so the recognition core ports directly. The plan is to split them into a shared `SilentDictationCore` package target, then add an iOS app for collection and training. Typing into other iOS apps needs a custom keyboard extension, which can't read headphone motion itself; the likely design is the main app recognizing in the foreground and handing text to the keyboard or to Shortcuts through an App Group.
