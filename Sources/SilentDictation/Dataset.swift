@@ -144,6 +144,14 @@ struct Dataset: Codable {
         }
     }
 
+    /// The dataset without confirmed take `id`, or nil when there's no such take.
+    func removingLearned(_ id: UUID) -> Dataset? {
+        guard let index = takes.firstIndex(where: { $0.id == id && $0.kind == .confirmed }) else { return nil }
+        var updated = self
+        updated.takes.remove(at: index)
+        return updated
+    }
+
     func learnedCount(for phraseID: UUID) -> Int {
         learnedTakes.filter { $0.phraseID == phraseID }.count
     }
@@ -199,6 +207,9 @@ struct DatasetStore {
     func readModel(_ id: UUID) throws -> ModelBundle {
         try decoder.decode(ModelBundle.self, from: Data(contentsOf: modelURL(id)))
     }
+
+    /// Deletes a take's audio and motion files.
+    func removeFiles(_ id: UUID) { removeUncommittedFiles(id) }
 
     func removeUncommittedFiles(_ id: UUID) {
         try? FileManager.default.removeItem(at: audioURL(id))

@@ -33,7 +33,7 @@ The menu bar icon keeps dictation running after the window is closed and has **O
 
 ### Learn from use
 
-Dictation takes stay in memory and are discarded unless you act on them. After a result, choose **Correct** (or **It was… → phrase** to fix a wrong or rejected one) in the menu bar or the **Dictate** tab. The take is saved as a training example for that phrase and the model retrains in the background. Confirmed takes join only the spoken + silent model, so **Evaluate** still compares the two models on equal footing for paired data.
+Dictation takes stay in memory and are discarded unless you act on them. After a result, choose **Correct** (or **It was… → phrase** to fix a wrong or rejected one) in the menu bar or the **Dictate** tab. The take is saved as a training example for that phrase and the model retrains in the background. Confirmed by mistake? **Undo** next to the result (or **Undo Learning** in the menu bar) deletes the take and retrains; **Dictate → Learned takes** lists every learned take with **Remove**. Confirmed takes join only the spoken + silent model, so **Evaluate** still compares the two models on equal footing for paired data.
 
 ### Typed text per phrase
 

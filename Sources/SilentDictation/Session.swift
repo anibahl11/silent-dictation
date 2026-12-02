@@ -643,7 +643,7 @@ final class Session: ObservableObject {
     /// Saves a dictation take as a training example for `phraseID` and retrains.
     func learn(from eventID: UUID, as phraseID: UUID) {
         guard !isBusy, let index = dictationLog.firstIndex(where: { $0.id == eventID }),
-              dictationLog[index].learnedPhrase == nil, let capture = dictationLog[index].capture,
+              dictationLog[index].learnedTakeID == nil, let capture = dictationLog[index].capture,
               let phrase = dataset.phrases.first(where: { $0.id == phraseID }),
               let hz = MotionSample.rate(capture.samples) else { return }
         let take = Take(id: UUID(), kind: .confirmed, phraseID: phrase.id, label: phrase.text, pairIndex: nil,
@@ -657,7 +657,8 @@ final class Session: ObservableObject {
             updated.takes.append(take)
             try commit(updated)
             dictationLog[index].learnedPhrase = phrase.text
-            dictationLog[index].capture = nil
+            // Keep the capture so Undo can offer the take for relabeling.
+            dictationLog[index].learnedTakeID = take.id
             train()
         } catch {
             store.removeUncommittedFiles(take.id)
@@ -666,6 +667,33 @@ final class Session: ObservableObject {
     }
 
     var learnedCount: Int { dataset.learnedTakes.count }
+
+    /// Deletes a confirmed take and its motion file, then retrains.
+    func removeLearned(_ takeID: UUID) {
+        guard !isBusy else {
+            message = "Wait for training to finish, then undo."
+            return
+        }
+        guard let updated = dataset.removingLearned(takeID) else { return }
+        do { try commit(updated) }
+        catch {
+            message = "Could not remove that example. \(error.localizedDescription)"
+            return
+        }
+        store.removeFiles(takeID)
+        for index in dictationLog.indices where dictationLog[index].learnedTakeID == takeID {
+            dictationLog[index].learnedTakeID = nil
+            dictationLog[index].learnedPhrase = nil
+        }
+        train()
+    }
+
+    /// Learned takes, newest first, with the phrase each one teaches.
+    var learnedTakes: [(take: Take, phrase: String)] {
+        dataset.learnedTakes.reversed().map { take in
+            (take, dataset.phrases.first { $0.id == take.phraseID }?.text ?? take.label ?? "")
+        }
+    }
 
     private func log(_ event: DictationEvent) {
         dictationLog.insert(event, at: 0)

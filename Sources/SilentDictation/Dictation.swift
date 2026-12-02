@@ -18,7 +18,8 @@ struct DictationEvent: Identifiable {
     /// The motion, kept in memory so the user can confirm or correct this result.
     var capture: DictationCapture? = nil
     var learnedPhrase: String? = nil
-    var canLearn: Bool { capture != nil && learnedPhrase == nil }
+    var learnedTakeID: UUID? = nil
+    var canLearn: Bool { capture != nil && learnedTakeID == nil }
 
     var summary: String {
         switch outcome {

@@ -114,6 +114,25 @@ final class PrototypeTests: XCTestCase {
         XCTAssertEqual(fitted.predict(fresh, combined: true).phraseID, loaded.phrases[0].id)
     }
 
+    func testRemovingLearnedTakeDropsItFromTrainingAndDisk() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        var dataset = try store.load()
+        let paired = take(kind: .silent, phrase: dataset.phrases[0], pairIndex: 1)
+        let learned = take(kind: .confirmed, phrase: dataset.phrases[0])
+        try store.writeMotion(motion(0, duration: 1.5), id: learned.id)
+        dataset.takes += [paired, learned]
+
+        XCTAssertNil(dataset.removingLearned(paired.id), "Only confirmed takes can be removed this way")
+        let updated = try XCTUnwrap(dataset.removingLearned(learned.id))
+        XCTAssertTrue(updated.learnedTakes.isEmpty)
+        XCTAssertFalse(updated.trainingTakes.contains { $0.id == learned.id })
+        XCTAssertTrue(updated.takes.contains { $0.id == paired.id })
+        store.removeFiles(learned.id)
+        XCTAssertThrowsError(try store.readMotion(learned.id))
+    }
+
     func testPhraseOutputIsOptionalAndBackwardCompatible() throws {
         let saved = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","text":"Go ahead"}"#
         let phrase = try JSONDecoder().decode(Phrase.self, from: Data(saved.utf8))

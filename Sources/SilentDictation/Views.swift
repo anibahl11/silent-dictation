@@ -364,6 +364,27 @@ struct WorkspaceView: View {
                                                      set: { session.setLaunchAtLogin($0) }))
             }
             .disabled(session.loadingError != nil)
+            if session.learnedCount > 0 {
+                DisclosureGroup("Learned takes (\(session.learnedCount))") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(session.learnedTakes, id: \.take.id) { entry in
+                            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                                Text(entry.take.recordedAt, format: .dateTime.month().day().hour().minute())
+                                    .monospacedDigit().foregroundStyle(.secondary)
+                                Text(entry.phrase)
+                                Spacer(minLength: 8)
+                                Button("Remove") { session.removeLearned(entry.take.id) }
+                                    .controlSize(.small)
+                                    .disabled(session.isBusy)
+                            }
+                            .font(.caption)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.callout)
+                .card()
+            }
             if session.isDictating {
                 Label("Listening · release \(HotKey.shortcutTitle) when done", systemImage: "waveform")
                     .font(.callout.weight(.semibold)).foregroundStyle(.red)
@@ -394,8 +415,14 @@ struct WorkspaceView: View {
 
     @ViewBuilder
     private func learnControls(_ event: DictationEvent) -> some View {
-        if let learned = event.learnedPhrase {
-            Label("Learned as “\(learned)”", systemImage: "checkmark").foregroundStyle(mint)
+        if let learned = event.learnedPhrase, let takeID = event.learnedTakeID {
+            HStack(spacing: 6) {
+                Label("Learned as “\(learned)”", systemImage: "checkmark").foregroundStyle(mint)
+                Button("Undo") { session.removeLearned(takeID) }
+                    .controlSize(.small)
+                    .disabled(session.isBusy)
+                    .help("Remove this take from training and retrain")
+            }
         } else if event.canLearn {
             HStack(spacing: 6) {
                 if let phraseID = event.prediction.phraseID {

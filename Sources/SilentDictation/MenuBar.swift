@@ -22,8 +22,9 @@ struct DictationMenu: View {
                     }
                 }
                 .disabled(session.isBusy)
-            } else if let learned = last.learnedPhrase {
-                Text("Learned as “\(learned)”")
+            } else if let learned = last.learnedPhrase, let takeID = last.learnedTakeID {
+                Button("Undo Learning “\(learned)”") { session.removeLearned(takeID) }
+                    .disabled(session.isBusy)
             }
         }
         Divider()
