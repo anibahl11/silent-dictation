@@ -6,7 +6,7 @@ A macOS 14+ app that recognizes a small, personal vocabulary of **silently mouth
 
 ## Install on your Mac
 
-Requires Xcode 15.4+ (or its Command Line Tools with Swift 5.10+) and AirPods with head tracking (AirPods Pro, AirPods 3rd gen or later, AirPods Max).
+Requires Swift 6+: Xcode 16+ or just its Command Line Tools (`xcode-select --install`) and AirPods with head tracking (AirPods Pro, AirPods 3rd gen or later, AirPods Max).
 
 ```sh
 git clone https://github.com/anibahl11/silent-dictation && cd silent-dictation

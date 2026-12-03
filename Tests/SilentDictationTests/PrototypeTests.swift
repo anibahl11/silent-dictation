@@ -1,51 +1,52 @@
 import Foundation
-import XCTest
+import Testing
 @testable import SilentDictation
 
-final class PrototypeTests: XCTestCase {
-    func testTimeWarpMatchesDifferentTempoAndRejectsControls() throws {
+struct PrototypeTests {
+    @Test func timeWarpMatchesDifferentTempoAndRejectsControls() throws {
         let first = UUID()
         let second = UUID()
-        let reference = try XCTUnwrap(Trace(motion(0, duration: 1.3)))
-        let newTempo = try XCTUnwrap(Trace(motion(0, duration: 2.1, warp: 1.35)))
-        let other = try XCTUnwrap(Trace(motion(1, duration: 1.45)))
-        let idle = try XCTUnwrap(Trace(motion(nil, duration: 1.5)))
+        let reference = try #require(Trace(motion(0, duration: 1.3)))
+        let newTempo = try #require(Trace(motion(0, duration: 2.1, warp: 1.35)))
+        let other = try #require(Trace(motion(1, duration: 1.45)))
+        let idle = try #require(Trace(motion(nil, duration: 1.5)))
         let classifier = MotionClassifier([
             Example(label: first, pairIndex: 1, kind: .spoken, trace: reference),
             Example(label: second, pairIndex: 1, kind: .spoken, trace: other),
             Example(label: nil, pairIndex: nil, kind: .trainingControl, trace: idle)
         ])
-        XCTAssertLessThan(reference.distance(to: newTempo), reference.distance(to: other))
-        XCTAssertEqual(classifier.match(newTempo)?.label, first)
-        XCTAssertNil(classifier.match(idle))
+        #expect(reference.distance(to: newTempo) < reference.distance(to: other))
+        #expect(classifier.match(newTempo)?.label == first)
+        #expect(classifier.match(idle)?.label == nil)
     }
 
-    func testClosePhrasesReturnTentativeGuessWhileControlsAreRejected() throws {
+    @Test func closePhrasesReturnTentativeGuessWhileControlsAreRejected() throws {
         let first = UUID()
         let second = UUID()
-        let phrase = try XCTUnwrap(Trace(motion(0, duration: 1.5)))
-        let idle = try XCTUnwrap(Trace(motion(nil, duration: 1.5)))
-        let head = try XCTUnwrap(Trace(motion(0, duration: 1.5, amplitude: 0.7)))
+        let phrase = try #require(Trace(motion(0, duration: 1.5)))
+        let idle = try #require(Trace(motion(nil, duration: 1.5)))
+        let head = try #require(Trace(motion(0, duration: 1.5, amplitude: 0.7)))
         let classifier = MotionClassifier([
             Example(label: first, pairIndex: 1, kind: .silent, trace: phrase),
             Example(label: second, pairIndex: 1, kind: .silent, trace: phrase),
             Example(label: nil, pairIndex: nil, kind: .trainingControl, trace: idle, control: .idle),
             Example(label: nil, pairIndex: nil, kind: .trainingControl, trace: head, control: .head)
         ])
-        let match = try XCTUnwrap(classifier.match(phrase))
-        XCTAssertTrue(match.tentative)
-        XCTAssertEqual(Set([match.label, try XCTUnwrap(match.alternative)]), Set([first, second]))
-        XCTAssertNil(classifier.match(idle))
-        XCTAssertNil(classifier.match(head))
+        let match = try #require(classifier.match(phrase))
+        #expect(match.tentative)
+        let alternative = try #require(match.alternative)
+        #expect(Set([match.label, alternative]) == Set([first, second]))
+        #expect(classifier.match(idle)?.label == nil)
+        #expect(classifier.match(head)?.label == nil)
 
         let encoded = try JSONEncoder().encode(classifier)
-        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var legacy = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         legacy.removeValue(forKey: "calibration")
         let restored = try JSONDecoder().decode(MotionClassifier.self, from: JSONSerialization.data(withJSONObject: legacy))
-        XCTAssertNil(restored.match(phrase))
+        #expect(restored.match(phrase)?.label == nil)
     }
 
-    func testTrainAndReloadKeepBothModelsAndExcludeHeldOutAndReplacedTakes() throws {
+    @Test func trainAndReloadKeepBothModelsAndExcludeHeldOutAndReplacedTakes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DatasetStore(folder: folder)
@@ -71,19 +72,19 @@ final class PrototypeTests: XCTestCase {
         dataset.takes.append(control)
         try store.save(dataset)
         let loaded = try store.load()
-        XCTAssertEqual(loaded.nextPair, PairSlot(phraseID: testPhrase.id, index: 2))
+        #expect(loaded.nextPair == PairSlot(phraseID: testPhrase.id, index: 2))
         let fitted = try ModelBundle.train(dataset: loaded, store: store)
-        XCTAssertFalse(fitted.trainingIDs.contains(outdated.id))
-        XCTAssertEqual(fitted.spoken.examples.map(\.kind), [.spoken, .spoken, .trainingControl])
-        XCTAssertEqual(fitted.combined.examples.map(\.kind), [.spoken, .silent, .spoken, .silent, .trainingControl])
+        #expect(!fitted.trainingIDs.contains(outdated.id))
+        #expect(fitted.spoken.examples.map(\.kind) == [.spoken, .spoken, .trainingControl])
+        #expect(fitted.combined.examples.map(\.kind) == [.spoken, .silent, .spoken, .silent, .trainingControl])
         try store.writeModel(fitted)
         let restored = try store.readModel(fitted.id)
         let fresh = Trace(motion(0, duration: 1.7, warp: 1.25))
-        XCTAssertEqual(restored.predict(fresh, combined: false).phraseID, testPhrase.id)
-        XCTAssertEqual(restored.predict(fresh, combined: true).phraseID, testPhrase.id)
+        #expect(restored.predict(fresh, combined: false).phraseID == testPhrase.id)
+        #expect(restored.predict(fresh, combined: true).phraseID == testPhrase.id)
     }
 
-    func testConfirmedDictationTakesTrainOnlyTheCombinedModel() throws {
+    @Test func confirmedDictationTakesTrainOnlyTheCombinedModel() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DatasetStore(folder: folder)
@@ -104,17 +105,17 @@ final class PrototypeTests: XCTestCase {
         try store.save(dataset)
 
         let loaded = try store.load()
-        XCTAssertEqual(loaded.learnedCount(for: loaded.phrases[0].id), 1)
+        #expect(loaded.learnedCount(for: loaded.phrases[0].id) == 1)
         let fitted = try ModelBundle.train(dataset: loaded, store: store)
-        XCTAssertTrue(fitted.trainingIDs.contains(learned.id))
-        XCTAssertFalse(fitted.trainingIDs.contains(orphan.id))
-        XCTAssertEqual(fitted.spoken.examples.map(\.kind), [.spoken, .spoken])
-        XCTAssertEqual(fitted.combined.examples.filter { $0.pairIndex == nil }.map(\.kind), [.silent])
+        #expect(fitted.trainingIDs.contains(learned.id))
+        #expect(!fitted.trainingIDs.contains(orphan.id))
+        #expect(fitted.spoken.examples.map(\.kind) == [.spoken, .spoken])
+        #expect(fitted.combined.examples.filter { $0.pairIndex == nil }.map(\.kind) == [.silent])
         let fresh = Trace(motion(0, duration: 1.7, warp: 1.1))
-        XCTAssertEqual(fitted.predict(fresh, combined: true).phraseID, loaded.phrases[0].id)
+        #expect(fitted.predict(fresh, combined: true).phraseID == loaded.phrases[0].id)
     }
 
-    func testRemovingLearnedTakeDropsItFromTrainingAndDisk() throws {
+    @Test func removingLearnedTakeDropsItFromTrainingAndDisk() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DatasetStore(folder: folder)
@@ -124,22 +125,23 @@ final class PrototypeTests: XCTestCase {
         try store.writeMotion(motion(0, duration: 1.5), id: learned.id)
         dataset.takes += [paired, learned]
 
-        XCTAssertNil(dataset.removingLearned(paired.id), "Only confirmed takes can be removed this way")
-        let updated = try XCTUnwrap(dataset.removingLearned(learned.id))
-        XCTAssertTrue(updated.learnedTakes.isEmpty)
-        XCTAssertFalse(updated.trainingTakes.contains { $0.id == learned.id })
-        XCTAssertTrue(updated.takes.contains { $0.id == paired.id })
+        let refused = dataset.removingLearned(paired.id) == nil
+        #expect(refused, "Only confirmed takes can be removed this way")
+        let updated = try #require(dataset.removingLearned(learned.id))
+        #expect(updated.learnedTakes.isEmpty)
+        #expect(!updated.trainingTakes.contains { $0.id == learned.id })
+        #expect(updated.takes.contains { $0.id == paired.id })
         store.removeFiles(learned.id)
-        XCTAssertThrowsError(try store.readMotion(learned.id))
+        #expect(throws: (any Error).self) { try store.readMotion(learned.id) }
     }
 
-    func testPhraseOutputIsOptionalAndBackwardCompatible() throws {
+    @Test func phraseOutputIsOptionalAndBackwardCompatible() throws {
         let saved = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","text":"Go ahead"}"#
         let phrase = try JSONDecoder().decode(Phrase.self, from: Data(saved.utf8))
-        XCTAssertNil(phrase.output)
-        XCTAssertEqual(phrase.typedText, "Go ahead")
-        XCTAssertEqual(Phrase(text: "All clear", output: "Thanks, all set!").typedText, "Thanks, all set!")
-        XCTAssertEqual(Phrase(text: "All clear", output: "").typedText, "All clear")
+        #expect(phrase.output == nil)
+        #expect(phrase.typedText == "Go ahead")
+        #expect(Phrase(text: "All clear", output: "Thanks, all set!").typedText == "Thanks, all set!")
+        #expect(Phrase(text: "All clear", output: "").typedText == "All clear")
     }
 
     private func motion(_ channel: Int?, duration: Double, warp: Double = 1, amplitude: Double = 0.07) -> [MotionSample] {
