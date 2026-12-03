@@ -8,6 +8,15 @@ struct DictationMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        if !session.setupComplete {
+            let progress = session.setupProgress
+            Button("Finish Setup (\(progress.done) of \(progress.total))…") {
+                session.section = .setup
+                openWindow(id: "workspace")
+                NSApp.activate()
+            }
+            Divider()
+        }
         Text(session.dictationBlocker ?? "Hold \(HotKey.shortcutTitle) and mouth a phrase")
         if let last = session.dictationLog.first {
             Text("Last: \(last.summary)")

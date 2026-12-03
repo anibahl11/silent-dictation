@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 
 enum Section: String, CaseIterable, Identifiable {
+    case setup = "Get started"
     case dictate = "Dictate"
     case collect = "Collect"
     case practice = "Try it"
@@ -100,6 +101,11 @@ final class Session: ObservableObject {
     @Published private(set) var dictationLog: [DictationEvent] = []
     @Published private(set) var canTypeIntoApps = TextOutput.canType
     @Published private(set) var launchAtLogin = LoginItem.isEnabled
+    @Published private(set) var hasDictatedOutsideApp: Bool
+    /// Set when the hotkey fails because motion stopped while the app was in the background.
+    @Published private(set) var backgroundMotionStopped = false
+    private var hasStreamedThisLaunch = false
+    private static let dictatedKey = "hasDictatedOutsideApp"
     @Published var typeBestGuesses: Bool {
         didSet { UserDefaults.standard.set(typeBestGuesses, forKey: Self.bestGuessKey) }
     }
@@ -122,6 +128,7 @@ final class Session: ObservableObject {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [Self.dictationKey: true, Self.bestGuessKey: true])
         dictationEnabled = defaults.bool(forKey: Self.dictationKey)
+        hasDictatedOutsideApp = defaults.bool(forKey: Self.dictatedKey)
         typeBestGuesses = defaults.bool(forKey: Self.bestGuessKey)
         do {
             dataset = try store.load()
@@ -129,8 +136,8 @@ final class Session: ObservableObject {
             if let evaluation = activeEvaluation {
                 evaluationModel = try? store.readModel(evaluation.modelID)
             }
-            moveToNextCollection()
-            if currentModel == nil { section = .collect } else { section = .dictate }
+            advanceCollection()
+            section = currentModel != nil && hasDictatedOutsideApp ? .dictate : .setup
         } catch {
             loadingError = "Could not open the local dataset. \(error.localizedDescription)"
         }
@@ -143,6 +150,7 @@ final class Session: ObservableObject {
         feed.onState = { [weak self] state in
             guard let self else { return }
             self.motion = state
+            if state.rate != nil { self.hasStreamedThisLaunch = true }
             if state.rate == nil, self.capture != nil {
                 self.cancelRecording("The AirPods stream stopped. Reconnect them and redo this take.")
             }
@@ -229,7 +237,7 @@ final class Session: ObservableObject {
             guard evaluationModel != nil, let evaluation = activeEvaluation else { return nil }
             let index = evaluation.results.count
             return .evaluation(evaluation.id, index, evaluation.trials[index])
-        case .dictate: return nil
+        case .dictate, .setup: return nil
         }
     }
 
@@ -309,7 +317,7 @@ final class Session: ObservableObject {
                 : Phrase(text: entry.0, output: output)
         }
         try commit(updated)
-        moveToNextCollection()
+        advanceCollection()
     }
 
     func toggleRecording() {
@@ -433,6 +441,7 @@ final class Session: ObservableObject {
     }
 
     private func save(_ take: Take, trace: Trace, prompt: Prompt) throws {
+        let recordingsWereReady = setupPairsDone && setupControlsDone
         var updated = dataset
         switch prompt {
         case let .pair(_, slot, kind):
@@ -460,14 +469,19 @@ final class Session: ObservableObject {
             if kind == .spoken {
                 if transcriber == nil { checkTranscriber(allowPrompt: true) } else { transcribe(take.id) }
             }
-            if dataset.complete(slot) { moveToNextCollection() }
+            if dataset.complete(slot) { advanceCollection() }
             else { pairKind = .silent }
         case .control:
-            moveToNextCollection()
+            advanceCollection()
         case .practice:
             practiceResult = currentModel?.predict(trace, combined: true) ?? .unsure
         case .evaluation, .dictation:
             break
+        }
+        // The take that finishes setup's recordings sends the user back to the guide to train.
+        if !recordingsWereReady && setupPairsDone && setupControlsDone && currentModel == nil {
+            section = .setup
+            message = "Recordings ready. Next: train."
         }
     }
 
@@ -593,6 +607,7 @@ final class Session: ObservableObject {
     private func beginDictation() {
         guard capture == nil, !isTraining, !isRequestingMic else { return }
         if let blocker = dictationBlocker {
+            if motion.rate == nil && hasStreamedThisLaunch && !NSApp.isActive { backgroundMotionStopped = true }
             log(DictationEvent(prediction: .unsure, outcome: .rejected(blocker)))
             Feedback.rejected()
             return
@@ -643,6 +658,7 @@ final class Session: ObservableObject {
             try? await Task.sleep(for: .milliseconds(150))
             let outcome = TextOutput.insert(text + " ")
             self?.log(DictationEvent(prediction: prediction, outcome: outcome, capture: capture))
+            if !NSApp.isActive { self?.markDictatedOutsideApp() }
         }
     }
 
@@ -699,6 +715,13 @@ final class Session: ObservableObject {
         dataset.learnedTakes.reversed().map { take in
             LearnedEntry(take: take, phrase: dataset.phrases.first { $0.id == take.phraseID }?.text ?? take.label ?? "")
         }
+    }
+
+    private func markDictatedOutsideApp() {
+        backgroundMotionStopped = false
+        guard !hasDictatedOutsideApp else { return }
+        hasDictatedOutsideApp = true
+        UserDefaults.standard.set(true, forKey: Self.dictatedKey)
     }
 
     private func log(_ event: DictationEvent) {

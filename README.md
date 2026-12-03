@@ -24,6 +24,9 @@ export SILENT_DICTATION_SIGNING_IDENTITY="Silent Dictation Local"
 
 ## First run
 
+The **Get started** tab walks through these steps in the app and checks each one off as it happens.
+
+
 1. Put in your AirPods, connect them to the Mac, and select them as sound output. The header shows `AirPods streaming` with the observed rate once motion arrives. Allow **Motion & Fitness** if asked.
 2. **Collect** pairs (below), then press **Train** (⇧⌘T).
 3. Open **Dictate**. Allow **Accessibility** when prompted (System Settings → Privacy & Security → Accessibility) so the app can type into other apps. Until then, results are copied to the clipboard.

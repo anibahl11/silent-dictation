@@ -25,6 +25,7 @@ struct WorkspaceView: View {
                             Label(error, systemImage: "exclamationmark.triangle")
                         } else {
                             switch session.section {
+                            case .setup: setup
                             case .dictate: dictate
                             case .collect: collection
                             case .practice: practice
@@ -207,6 +208,7 @@ struct WorkspaceView: View {
 
     private func icon(_ section: Section) -> String {
         switch section {
+        case .setup: return "checklist"
         case .dictate: return "keyboard"
         case .collect: return "square.stack"
         case .practice: return "waveform"
@@ -216,6 +218,9 @@ struct WorkspaceView: View {
 
     private var collection: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if let step = session.currentSetupStep {
+                setupBanner(step)
+            }
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Collect pairs").font(.title2.weight(.semibold))
@@ -323,6 +328,127 @@ struct WorkspaceView: View {
             }
         }
         .card(padding: 20)
+    }
+
+    // MARK: Get started
+
+    private var setup: some View {
+        let steps = session.setupSteps
+        let current = session.currentSetupStep?.kind
+        let progress = session.setupProgress
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Get started").font(.title2.weight(.semibold))
+                Text("\(progress.done) of \(progress.total) done · Steps check themselves off as you go.")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+            ProgressView(value: Double(progress.done), total: Double(progress.total))
+                .accessibilityLabel("Setup progress")
+            ForEach(steps.indices, id: \.self) { index in
+                setupRow(number: index + 1, step: steps[index], isCurrent: steps[index].kind == current)
+            }
+            if current == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("You're set").font(.headline)
+                    Text("Hold \(HotKey.shortcutTitle) in any app to dictate. Confirm results in Dictate to teach the model, and use Evaluate to measure accuracy.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Go to Dictate") { session.section = .dictate }
+                        .buttonStyle(.borderedProminent)
+                        .foregroundStyle(Color.black)
+                }
+                .card()
+            }
+        }
+    }
+
+    private func setupRow(number: Int, step: SetupStep, isCurrent: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(step.done ? mint : isCurrent ? mint.opacity(0.18) : panel)
+                    .frame(width: 26, height: 26)
+                if step.done {
+                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Color.black)
+                } else {
+                    Text("\(number)").font(.caption.weight(.semibold))
+                        .foregroundStyle(isCurrent ? mint : Color.secondary)
+                }
+            }
+            .accessibilityLabel(step.done ? "Step \(number), done" : "Step \(number)")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(step.title).font(.headline)
+                    .foregroundStyle(step.done ? Color.secondary : Color.primary)
+                Text(step.detail).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                if !step.done {
+                    setupActions(step.kind, prominent: isCurrent)
+                        .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(isCurrent ? 15 : 10)
+        .background(isCurrent ? panel : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11)
+            .strokeBorder(isCurrent ? mint.opacity(0.45) : Color.clear).allowsHitTesting(false))
+    }
+
+    @ViewBuilder
+    private func setupActions(_ kind: SetupStep.Kind, prominent: Bool) -> some View {
+        let actions = HStack(spacing: 8) {
+            switch kind {
+            case .airpods:
+                Button("Retry") { session.retryMotion() }
+                Button("Bluetooth Settings…") { SystemSettings.openBluetooth() }
+                if session.motion == .permissionDenied {
+                    Button("Privacy Settings…") { SystemSettings.openPrivacy() }
+                }
+            case .pairs:
+                Button("Record pairs") { session.collectForSetup() }
+            case .controls:
+                Button("Record controls") {
+                    session.section = .collect
+                    session.selectControl(session.dataset.nextControl ?? 0)
+                }
+            case .train:
+                Button(session.isTraining ? "Training…" : "Train now") { session.train() }
+                    .disabled(!session.canTrain)
+            case .typing:
+                Button("Allow…") {
+                    TextOutput.requestAccess()
+                    TextOutput.openAccessibilitySettings()
+                }
+            case .tryIt:
+                Button("Open TextEdit") { SystemSettings.openTextEdit() }
+                    .disabled(session.currentModel == nil)
+            }
+        }
+        .disabled(session.isBusy)
+        if prominent {
+            actions.buttonStyle(.borderedProminent).foregroundStyle(Color.black)
+        } else {
+            actions.buttonStyle(.bordered)
+        }
+    }
+
+    private func setupBanner(_ step: SetupStep) -> some View {
+        let progress = session.setupProgress
+        return HStack(spacing: 10) {
+            Image(systemName: "checklist").foregroundStyle(mint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Setup \(progress.done) of \(progress.total) · \(step.title)")
+                    .font(.callout.weight(.semibold))
+                if step.kind == .pairs || step.kind == .controls {
+                    Text("The next take is chosen for you. Switch phrases in the sidebar anytime.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button("Back to Get started") { session.section = .setup }
+                .disabled(session.isBusy)
+        }
+        .card(padding: 11)
     }
 
     private var dictate: some View {
