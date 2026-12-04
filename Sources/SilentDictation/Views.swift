@@ -463,8 +463,9 @@ struct WorkspaceView: View {
                          detail: session.currentModel.map { "\($0.phrases.count) phrases · " + $0.phrases.map(\.text).joined(separator: " · ") }
                             ?? "Collect pairs for at least two phrases, then press Train.")
                 if session.learnedCount > 0 {
+                    let rejections = session.dataset.rejectionCount
                     checkRow("Learned from use", ok: true,
-                             detail: "\(session.learnedCount) confirmed dictation \(session.learnedCount == 1 ? "take" : "takes") in training")
+                             detail: "\(session.learnedCount - rejections) phrase \(session.learnedCount - rejections == 1 ? "example" : "examples") · \(rejections) “not a phrase”")
                 }
                 checkRow("AirPods motion", ok: session.motion.rate != nil, detail: session.motion.title)
                 checkRow("Shortcut \(HotKey.shortcutTitle)", ok: session.dictationEnabled && session.hotKeyError == nil,
@@ -561,6 +562,10 @@ struct WorkspaceView: View {
                     }
                 }
                 .fixedSize()
+                if event.prediction.phraseID != nil {
+                    Button("Not a phrase") { session.markNotAPhrase(event.id) }
+                        .help("You weren't mouthing a phrase. Similar motion will be rejected next time.")
+                }
             }
             .controlSize(.small)
             .disabled(session.isBusy)

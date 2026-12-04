@@ -20,10 +20,24 @@ enum TakeKind: String, Codable {
 
 enum Control: String, Codable {
     case idle, head
-    var title: String { self == .idle ? "Stay still" : "Move your head normally" }
+    /// A dictation the user marked "Not a phrase". Rejects similar motion by shape only and never
+    /// changes the idle/head motion-size range.
+    case other
+
+    var title: String {
+        switch self {
+        case .idle: return "Stay still"
+        case .head: return "Move your head normally"
+        case .other: return "Not a phrase"
+        }
+    }
+
     var instruction: String {
-        self == .idle ? "Keep your mouth and head relaxed for about two seconds."
-            : "Gently turn, nod, or look around for about two seconds."
+        switch self {
+        case .idle: return "Keep your mouth and head relaxed for about two seconds."
+        case .head: return "Gently turn, nod, or look around for about two seconds."
+        case .other: return "Motion that shouldn't type anything."
+        }
     }
 }
 
@@ -136,13 +150,15 @@ struct Dataset: Codable {
         return examples
     }
 
-    /// Confirmed dictation takes for phrases that still exist.
+    /// Confirmed dictation takes: examples of phrases that still exist, and "Not a phrase" rejections.
     var learnedTakes: [Take] {
         takes.filter { take in
             take.kind == .confirmed && take.supersededBy == nil &&
-                phrases.contains { $0.id == take.phraseID }
+                (take.control == .other || phrases.contains { $0.id == take.phraseID })
         }
     }
+
+    var rejectionCount: Int { learnedTakes.filter { $0.control == .other }.count }
 
     /// The dataset without confirmed take `id`, or nil when there's no such take.
     func removingLearned(_ id: UUID) -> Dataset? {

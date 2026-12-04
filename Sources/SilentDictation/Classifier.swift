@@ -26,9 +26,11 @@ struct ModelBundle: Codable {
             guard let trace = Trace(samples) else {
                 throw PrototypeError.message("A training recording is incomplete. Redo the affected take.")
             }
-            // Confirmed dictation takes are silent mouthing, so they join the combined model only.
-            return Example(label: take.phraseID, pairIndex: take.pairIndex,
-                           kind: take.kind == .confirmed ? .silent : take.kind, trace: trace,
+            // Confirmed phrase takes are silent mouthing, so they join the combined model only.
+            // "Not a phrase" takes are controls, so both models learn to reject them.
+            var kind = take.kind
+            if kind == .confirmed { kind = take.phraseID == nil ? .trainingControl : .silent }
+            return Example(label: take.phraseID, pairIndex: take.pairIndex, kind: kind, trace: trace,
                            control: take.control)
         }
         let spoken = examples.filter { $0.kind != .silent }

@@ -664,21 +664,30 @@ final class Session: ObservableObject {
 
     /// Saves a dictation take as a training example for `phraseID` and retrains.
     func learn(from eventID: UUID, as phraseID: UUID) {
+        guard let phrase = dataset.phrases.first(where: { $0.id == phraseID }) else { return }
+        saveLearned(eventID, phrase: phrase)
+    }
+
+    /// Saves a dictation take as a rejection example so similar motion isn't typed again.
+    func markNotAPhrase(_ eventID: UUID) {
+        saveLearned(eventID, phrase: nil)
+    }
+
+    private func saveLearned(_ eventID: UUID, phrase: Phrase?) {
         guard !isBusy, let index = dictationLog.firstIndex(where: { $0.id == eventID }),
               dictationLog[index].learnedTakeID == nil, let capture = dictationLog[index].capture,
-              let phrase = dataset.phrases.first(where: { $0.id == phraseID }),
               let hz = MotionSample.rate(capture.samples) else { return }
-        let take = Take(id: UUID(), kind: .confirmed, phraseID: phrase.id, label: phrase.text, pairIndex: nil,
-                        control: nil, controlIndex: nil, evaluationID: nil, evaluationIndex: nil,
-                        recordedAt: capture.startedAt, startedAtUptime: capture.startedAtUptime,
-                        stoppedAtUptime: capture.stoppedAtUptime, audioStartedAtUptime: nil,
-                        sampleCount: capture.samples.count, observedHz: hz)
+        let take = Take(id: UUID(), kind: .confirmed, phraseID: phrase?.id, label: phrase?.text, pairIndex: nil,
+                        control: phrase == nil ? .other : nil, controlIndex: nil, evaluationID: nil,
+                        evaluationIndex: nil, recordedAt: capture.startedAt,
+                        startedAtUptime: capture.startedAtUptime, stoppedAtUptime: capture.stoppedAtUptime,
+                        audioStartedAtUptime: nil, sampleCount: capture.samples.count, observedHz: hz)
         do {
             try store.writeMotion(capture.samples, id: take.id)
             var updated = dataset
             updated.takes.append(take)
             try commit(updated)
-            dictationLog[index].learnedPhrase = phrase.text
+            dictationLog[index].learnedPhrase = phrase?.text ?? Control.other.title
             // Keep the capture so Undo can offer the take for relabeling.
             dictationLog[index].learnedTakeID = take.id
             train()
@@ -713,7 +722,8 @@ final class Session: ObservableObject {
     /// Learned takes, newest first, with the phrase each one teaches.
     var learnedTakes: [LearnedEntry] {
         dataset.learnedTakes.reversed().map { take in
-            LearnedEntry(take: take, phrase: dataset.phrases.first { $0.id == take.phraseID }?.text ?? take.label ?? "")
+            LearnedEntry(take: take, phrase: take.control == .other ? Control.other.title
+                : dataset.phrases.first { $0.id == take.phraseID }?.text ?? take.label ?? "")
         }
     }
 

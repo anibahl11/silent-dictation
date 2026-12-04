@@ -31,6 +31,10 @@ struct DictationMenu: View {
                     }
                 }
                 .disabled(session.isBusy)
+                if last.prediction.phraseID != nil {
+                    Button("Not a Phrase") { session.markNotAPhrase(last.id) }
+                        .disabled(session.isBusy)
+                }
             } else if let learned = last.learnedPhrase, let takeID = last.learnedTakeID {
                 Button("Undo Learning “\(learned)”") { session.removeLearned(takeID) }
                     .disabled(session.isBusy)

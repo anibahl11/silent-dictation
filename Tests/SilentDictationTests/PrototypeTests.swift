@@ -135,6 +135,39 @@ struct PrototypeTests {
         #expect(throws: (any Error).self) { try store.readMotion(learned.id) }
     }
 
+    @Test func notAPhraseTakesRejectSimilarMotionInBothModels() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DatasetStore(folder: folder)
+        var dataset = try store.load()
+        for (channel, phrase) in dataset.phrases.prefix(2).enumerated() {
+            for kind in [TakeKind.spoken, .silent] {
+                let example = take(kind: kind, phrase: phrase, pairIndex: 1)
+                try store.writeMotion(motion(channel, duration: 1.5), id: example.id)
+                dataset.takes.append(example)
+            }
+        }
+        let falseTrigger = motion(1, duration: 1.5, warp: 2)
+        let rejection = Take(id: UUID(), kind: .confirmed, phraseID: nil, label: nil, pairIndex: nil,
+                         control: .other, controlIndex: nil, evaluationID: nil, evaluationIndex: nil,
+                         recordedAt: Date(), startedAtUptime: 100, stoppedAtUptime: 102,
+                         audioStartedAtUptime: nil, sampleCount: falseTrigger.count, observedHz: 50)
+        try store.writeMotion(falseTrigger, id: rejection.id)
+        dataset.takes.append(rejection)
+
+        #expect(dataset.learnedTakes.map(\.id) == [rejection.id])
+        #expect(dataset.rejectionCount == 1)
+        let fitted = try ModelBundle.train(dataset: dataset, store: store)
+        #expect(fitted.spoken.examples.filter { $0.control == .other }.map(\.kind) == [.trainingControl])
+        #expect(fitted.combined.examples.filter { $0.control == .other }.map(\.kind) == [.trainingControl])
+        // Rejections never set the idle/head motion-size range.
+        #expect(fitted.combined.calibration?.minimumMagnitude == nil)
+        #expect(fitted.combined.calibration?.maximumMagnitude == nil)
+        #expect(fitted.predict(Trace(falseTrigger), combined: true).phraseID == nil)
+        #expect(fitted.predict(Trace(falseTrigger), combined: false).phraseID == nil)
+        #expect(fitted.predict(Trace(motion(0, duration: 1.6, warp: 1.1)), combined: true).phraseID == dataset.phrases[0].id)
+    }
+
     @Test func phraseOutputIsOptionalAndBackwardCompatible() throws {
         let saved = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","text":"Go ahead"}"#
         let phrase = try JSONDecoder().decode(Phrase.self, from: Data(saved.utf8))
